@@ -266,16 +266,20 @@ def main():
         parts = entry.split("/")
         if entry.startswith("/") and len(parts) == 3 and is_cgnat(parts[2]):
             # A NetBird address is the source router's own resolver; use ours.
-            setup += ["if [ -n \"$WT_IP\" ]; then",
+            # NetBird serves DNS on the wt0 address, or on 127.0.0.153 when
+            # that port was taken at its start, so list both.
+            setup += ["add server '/%s/127.0.0.153'" % parts[1],
+                      "if [ -n \"$WT_IP\" ]; then",
                       "\tadd server \"/%s/$WT_IP\"" % parts[1],
                       "else",
-                      "\techo 'wt0 has no address: skipped /%s/, run again once NetBird is up'" % parts[1],
+                      "\techo 'wt0 has no address: run again once NetBird is up'",
                       "fi"]
         else:
             setup.append("add server '%s'" % entry)
     for key in ("rebind_domain", "address"):
         setup += ["add %s '%s'" % (key, e) for e in lines(dnsmasq.get(key))]
-    # dnsmasq must not bind wt0: NetBird's resolver listens on that address.
+    # dnsmasq must not bind wt0: NetBird's resolver listens on that address,
+    # and forwarding to it would otherwise loop back into dnsmasq.
     setup.append("add notinterface 'wt0'")
     if dnsmasq.get("noresolv") == "1":
         setup.append("uci set dhcp.@dnsmasq[0].noresolv='1'")
