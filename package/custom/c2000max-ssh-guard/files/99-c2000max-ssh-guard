@@ -13,6 +13,15 @@ if [ -z "$(uci -q get firewall.ssh_wan_reject)" ]; then
 	uci commit firewall
 fi
 
+# Authorize the owner's key shipped with the image, without touching keys
+# that are already installed.
+KEYS=/etc/dropbear/authorized_keys
+while read -r key; do
+	[ -n "$key" ] || continue
+	grep -qsF "$(echo "$key" | cut -d' ' -f2)" "$KEYS" || echo "$key" >> "$KEYS"
+done < /usr/share/c2000max-ssh-guard/authorized_keys
+[ -f "$KEYS" ] && chmod 600 "$KEYS"
+
 # Key-only login, but never without a key: that would lock SSH out.
 if [ -s /etc/dropbear/authorized_keys ]; then
 	uci set dropbear.main.PasswordAuth='off'
