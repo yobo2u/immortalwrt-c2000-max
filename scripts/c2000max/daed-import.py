@@ -5,8 +5,8 @@
 
 Asks for the daed panel login, then: imports the nodes, creates the groups
 named in nodes.txt, sets the interface options, adds the DNS and routing
-texts as new entries, selects them and reloads daed. Existing entries are
-kept, and the previous DNS/routing selection is restored if the reload fails.
+texts as new entries, selects them and restarts the proxy. Existing entries
+are kept, and the previous DNS/routing selection is restored if that fails.
 """
 import argparse
 import getpass
@@ -39,9 +39,13 @@ M_DNS_SEL = "mutation($id: ID!) { selectDns(id: $id) }"
 M_ROUTING_NEW = "mutation($name: String, $text: String) { createRouting(name: $name, routing: $text) { id } }"
 M_ROUTING_SEL = "mutation($id: ID!) { selectRouting(id: $id) }"
 M_RUN = "mutation { run(dry: false) }"
+M_STOP = "mutation { run(dry: true) }"
 
 # An empty wan_interface keeps the router's own traffic out of daed.
-GLOBAL = {"lanInterface": ["br-lan"], "wanInterface": [], "dialMode": "domain"}
+# Per-connection info logging costs CPU and flash writes on a small router.
+GLOBAL = {"lanInterface": ["br-lan"], "wanInterface": [], "dialMode": "domain", "logLevel": "warn"}
+# Loading a rule set can take minutes on a two-core router under memory pressure.
+RUN_TIMEOUT = 900
 
 
 class Daed:
@@ -49,15 +53,19 @@ class Daed:
         self.url = url.rstrip("/") + "/graphql"
         self.token = None
 
-    def call(self, query, variables=None):
+    def call(self, query, variables=None, timeout=120):
         body = json.dumps({"query": query, "variables": variables or {}}).encode()
         req = urllib.request.Request(self.url, body, {"Content-Type": "application/json"})
         if self.token:
             req.add_header("Authorization", "Bearer " + self.token)
         try:
-            with urllib.request.urlopen(req, timeout=120) as resp:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
                 reply = json.load(resp)
+        except TimeoutError:
+            raise RuntimeError("no answer from daed within %d s" % timeout)
         except urllib.error.URLError as exc:
+            if isinstance(exc.reason, TimeoutError):
+                raise RuntimeError("no answer from daed within %d s" % timeout)
             sys.exit("Cannot reach daed at %s: %s" % (self.url, exc))
         if reply.get("errors"):
             raise RuntimeError("; ".join(e.get("message", "?") for e in reply["errors"]))
@@ -136,7 +144,7 @@ def main():
     else:
         cid = daed.call(M_CONFIG_NEW, {"g": GLOBAL})["createConfig"]["id"]
         daed.call(M_CONFIG_SEL, {"id": cid})
-    print("config: lan_interface=br-lan, wan_interface empty, dial_mode=domain")
+    print("config: lan_interface=br-lan, wan_interface empty, dial_mode=domain, log_level=warn")
 
     # DNS and routing as new entries; remember the old selection for rollback.
     stamp = time.strftime("%m%d-%H%M")
@@ -148,23 +156,30 @@ def main():
                                                "text": texts["routing.dae"]})["createRouting"]["id"]
     except RuntimeError as exc:
         sys.exit("daed rejected the DNS or routing text; nothing was switched: %s" % exc)
+    # Stop first: a reload keeps the old rule set in memory while the new one
+    # loads, which a 512 MiB router cannot afford.
+    try:
+        daed.call(M_STOP, timeout=RUN_TIMEOUT)
+    except RuntimeError as exc:
+        print("Stopping the proxy failed (%s); continuing." % exc)
     daed.call(M_DNS_SEL, {"id": dns_id})
     daed.call(M_ROUTING_SEL, {"id": routing_id})
 
+    print("starting daed with the new rules, this can take a few minutes...")
     try:
-        daed.call(M_RUN)
+        daed.call(M_RUN, timeout=RUN_TIMEOUT)
     except RuntimeError as exc:
-        print("Reload failed: %s" % exc)
+        print("Start failed: %s" % exc)
         if old_dns and old_routing:
             daed.call(M_DNS_SEL, {"id": old_dns[0]})
             daed.call(M_ROUTING_SEL, {"id": old_routing[0]})
             try:
-                daed.call(M_RUN)
+                daed.call(M_RUN, timeout=RUN_TIMEOUT)
                 print("Restored the previous DNS and routing selection.")
             except RuntimeError as exc2:
                 print("Restoring the previous selection also failed: %s" % exc2)
         sys.exit(1)
-    print("daed reloaded with DNS and routing 'home-%s'." % stamp)
+    print("daed is running with DNS and routing 'home-%s'." % stamp)
 
 
 if __name__ == "__main__":

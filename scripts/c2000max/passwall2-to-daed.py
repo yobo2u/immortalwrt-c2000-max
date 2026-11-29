@@ -189,9 +189,8 @@ def main():
                          "group by hand." % (group, node.get("remarks", node_id)))
         group_links[group] = (chosen.get("remarks", chosen[".name"]), link)
 
-    # routing.dae: passwall2 evaluates shunt rules in section order.
-    # daed wraps the text in "routing { ... }" itself, so only the body is written.
-    routing = []
+    # passwall2 evaluates shunt rules in section order.
+    converted = []  # (rule name, outbound, domain items, ip items)
     for rule in rules:
         target = shunt.get(rule[".name"], "")
         if not target:
@@ -204,14 +203,27 @@ def main():
         # dae's grammar needs IPv6 literals quoted.
         ips = ["'%s'" % e if ":" in e and not e.startswith("geoip:") else e
                for e in lines(rule.get("ip_list"))]
-        if not domains and not ips:
-            continue
-        routing.append("    # %s" % rule[".name"])
+        if domains or ips:
+            converted.append((rule[".name"], out, domains, ips))
+    fallback = outbound(default) or "direct"
+
+    # Trailing rules that send traffic where the fallback sends it anyway only
+    # cost memory (geosite:cn and geoip:cn are the largest sets), so drop them.
+    kept = list(converted)
+    while kept and kept[-1][1] == fallback:
+        notes.append("Rule %s was left out: it matches the fallback (%s), so the result is the same "
+                     "and its lists need not be loaded." % (kept[-1][0], fallback))
+        kept.pop()
+
+    # routing.dae; daed wraps the text in "routing { ... }" itself.
+    routing = []
+    for name, out, domains, ips in kept:
+        routing.append("# %s" % name)
         emit(routing, "domain", domains, out)
         emit(routing, "dip", ips, out)
         routing.append("")
-    routing.append("    fallback: %s" % (outbound(default) or "direct"))
-    routing = [line[4:] for line in routing]
+    routing.append("    fallback: %s" % fallback)
+    routing = [line[4:] if line.startswith("    ") else line for line in routing]
 
     # dns.dae: domain-specific dnsmasq upstreams stay with dnsmasq.
     dhcp = fetch(ssh_args, "dhcp")
@@ -242,12 +254,19 @@ def main():
     for i in range(0, len(local_domains), CHUNK):
         dns.append("            qname(%s) -> dnsmasq"
                    % ", ".join("suffix: %s" % d for d in local_domains[i:i + CHUNK]))
-    dns += ["            qname(geosite:cn) -> china",
-            "            fallback: remote",
+    # Resolve a name where its traffic goes: proxied domains through the proxy,
+    # everything else at the domestic resolver. Trailing domestic rules equal
+    # the fallback and are skipped, which keeps geosite:cn out of memory.
+    dns_rules = [(domains, "china" if out in ("direct", "block") else "remote")
+                 for _, out, domains, _ in converted if domains]
+    while dns_rules and dns_rules[-1][1] == "china":
+        dns_rules.pop()
+    for domains, upstream in dns_rules:
+        lines_out = []
+        emit(lines_out, "qname", domains, upstream)
+        dns += ["        " + line for line in lines_out]
+    dns += ["            fallback: china",
             "        }", "        response {",
-            "            upstream(remote) -> accept",
-            "            upstream(dnsmasq) -> accept",
-            "            ip(geoip:private) && !qname(geosite:cn) -> remote",
             "            fallback: accept",
             "        }", "    }"]
     dns = [line[4:] for line in dns]
