@@ -4,7 +4,7 @@
     python3 daed-import.py daed-config --url http://192.168.61.1:2023
 
 Asks for the daed panel login, then: imports the nodes, creates the groups
-named in nodes.txt, sets the interface options, adds the DNS and routing
+named in nodes.txt (each ends up holding exactly its node), sets the options, adds the DNS and routing
 texts as new entries, selects them and restarts the proxy. Existing entries
 are kept, and the previous DNS/routing selection is restored if that fails.
 """
@@ -31,6 +31,7 @@ M_IMPORT = """mutation($args: [ImportArgument!]!) {
 }"""
 M_GROUP = "mutation($name: String!) { createGroup(name: $name, policy: min_moving_avg) { id name } }"
 M_GROUP_ADD = "mutation($id: ID!, $nodes: [ID!]!) { groupAddNodes(id: $id, nodeIDs: $nodes) }"
+M_GROUP_DEL = "mutation($id: ID!, $nodes: [ID!]!) { groupDelNodes(id: $id, nodeIDs: $nodes) }"
 M_CONFIG_NEW = "mutation($g: globalInput) { createConfig(name: \"c2000max\", global: $g) { id } }"
 M_CONFIG_SET = "mutation($id: ID!, $g: globalInput!) { updateConfig(id: $id, global: $g) { id } }"
 M_CONFIG_SEL = "mutation($id: ID!) { selectConfig(id: $id) }"
@@ -130,12 +131,16 @@ def main():
         if group not in groups:
             created = daed.call(M_GROUP, {"name": group})["createGroup"]
             groups[group] = {"id": created["id"], "nodes": []}
-        members = [n["name"] for n in groups[group]["nodes"]]
-        if name not in members:
+        members = groups[group]["nodes"]
+        if name not in [n["name"] for n in members]:
             daed.call(M_GROUP_ADD, {"id": groups[group]["id"], "nodes": [node_id[name]]})
-        others = [m for m in members if m != name]
+        # The group must hold exactly this node, or daed may pick another one.
+        others = [n for n in members if n["name"] != name]
+        if others:
+            daed.call(M_GROUP_DEL, {"id": groups[group]["id"], "nodes": [n["id"] for n in others]})
         print("group %s <- %s%s" % (group, name,
-                                    "  (also contains: %s)" % ", ".join(others) if others else ""))
+                                    "  (removed from group: %s)" % ", ".join(n["name"] for n in others)
+                                    if others else ""))
 
     # Global options on the selected config, or on a new one.
     selected = [c for c in state["configs"] if c["selected"]]

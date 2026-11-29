@@ -179,6 +179,8 @@ def main():
         chosen, link = node, link_for(node)
         if link is None and is_hy2(node):
             same = [n for n in nodes if n.get("address") == node.get("address") and vless_link(n)]
+            # Several VLESS ports may exist on one server; prefer 443.
+            same.sort(key=lambda n: n.get("port") != "443")
             if same:
                 chosen, link = same[0], vless_link(same[0])
                 notes.append("Group %s: passwall2 uses Hysteria2 node '%s' with obfuscation, which daed "
