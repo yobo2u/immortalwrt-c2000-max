@@ -12,6 +12,7 @@ Output files:
     routing.dae   paste into daed -> Routing
     dns.dae       paste into daed -> DNS
     nodes.txt     share links to import in daed, listed per group (SECRET)
+    dnsmasq-setup.sh  copies the source router's dnsmasq forwarding rules
     README.txt    what to do with the files, and what could not be converted
 
 Limits of daed 1.27.0 that shape the output:
@@ -108,6 +109,12 @@ def hy2_link(node):
     return "hysteria2://%s@%s?%s#%s" % (
         quote(node.get("hysteria2_auth_password", ""), safe=""), host_port(node), query,
         quote(node.get("remarks", node[".name"]), safe=""))
+
+
+def is_cgnat(addr):
+    """True for 100.64.0.0/10, the range NetBird assigns peer addresses from."""
+    parts = addr.split(".")
+    return len(parts) == 4 and parts[0] == "100" and parts[1].isdigit() and 64 <= int(parts[1]) <= 127
 
 
 def link_for(node):
@@ -213,6 +220,9 @@ def main():
             local_domains.append(entry.split("/")[1])
         elif china_dns is None and "#" not in entry and not entry.startswith("127."):
             china_dns = entry
+    for entry in lines(dnsmasq.get("address")):
+        if entry.startswith("/"):
+            local_domains.append(entry.split("/")[1])
     for key in ("local", "domain"):
         value = str(dnsmasq.get(key, "")).strip("/")
         if value:
@@ -237,6 +247,39 @@ def main():
             "            ip(geoip:private) && !qname(geosite:cn) -> remote",
             "            fallback: accept",
             "        }", "    }", "}"]
+
+    # dnsmasq-setup.sh: replay the forwarding rules on the target router.
+    setup = [
+        "#!/bin/sh",
+        "# dnsmasq forwarding rules copied from %s. Run on the target router." % args.target,
+        "# Safe to run again: every entry is removed before it is added.",
+        "set -e",
+        "cp /etc/config/dhcp /etc/config/dhcp.bak-daed-$(date +%Y%m%d-%H%M%S)",
+        "WT_IP=$(ip -4 -o addr show wt0 2>/dev/null | awk '{print $4}' | cut -d/ -f1)",
+        "add() {",
+        "\tuci -q del_list dhcp.@dnsmasq[0].$1=\"$2\" || true",
+        "\tuci add_list dhcp.@dnsmasq[0].$1=\"$2\"",
+        "}",
+        "",
+    ]
+    for entry in lines(dnsmasq.get("server")):
+        parts = entry.split("/")
+        if entry.startswith("/") and len(parts) == 3 and is_cgnat(parts[2]):
+            # A NetBird address is the source router's own resolver; use ours.
+            setup += ["if [ -n \"$WT_IP\" ]; then",
+                      "\tadd server \"/%s/$WT_IP\"" % parts[1],
+                      "else",
+                      "\techo 'wt0 has no address: skipped /%s/, run again once NetBird is up'" % parts[1],
+                      "fi"]
+        else:
+            setup.append("add server '%s'" % entry)
+    for key in ("rebind_domain", "address"):
+        setup += ["add %s '%s'" % (key, e) for e in lines(dnsmasq.get(key))]
+    # dnsmasq must not bind wt0: NetBird's resolver listens on that address.
+    setup.append("add notinterface 'wt0'")
+    if dnsmasq.get("noresolv") == "1":
+        setup.append("uci set dhcp.@dnsmasq[0].noresolv='1'")
+    setup += ["", "uci commit dhcp", "/etc/init.d/dnsmasq restart", "echo 'dnsmasq updated'"]
 
     # nodes.txt: links per group first, then every other convertible node.
     used = {link for _, link in group_links.values() if link}
@@ -269,18 +312,20 @@ def main():
         "     out of daed, like passwall2 with localhost proxy off.",
         "  5. Paste dns.dae into DNS and routing.dae into Routing, then apply.",
         "",
-        "dns.dae hands these domains to the local dnsmasq, which must already forward",
-        "them on the target router (server=/domain/ip plus rebind_domain):",
+        "dns.dae hands these domains to the local dnsmasq. Run dnsmasq-setup.sh on the",
+        "target router first (before step 2) so that it forwards them the same way:",
+        "  ssh root@<target> sh -s < dnsmasq-setup.sh",
     ] + ["  %s" % d for d in local_domains] + ["", "Notes:"] + (["  - %s" % n for n in notes] or ["  none"])
 
     os.makedirs(args.outdir, exist_ok=True)
     for name, content, mode in (("routing.dae", routing, 0o644), ("dns.dae", dns, 0o644),
-                                ("nodes.txt", node_out, 0o600), ("README.txt", readme, 0o644)):
+                                ("nodes.txt", node_out, 0o600), ("README.txt", readme, 0o644),
+                                ("dnsmasq-setup.sh", setup, 0o755)):
         path = os.path.join(args.outdir, name)
         with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode), "w", encoding="utf-8") as fh:
             fh.write("\n".join(content) + "\n")
     print("\n".join(readme))
-    print("\nWrote %s/{routing.dae,dns.dae,nodes.txt,README.txt}" % args.outdir)
+    print("\nWrote %s/{routing.dae,dns.dae,nodes.txt,dnsmasq-setup.sh,README.txt}" % args.outdir)
 
 
 if __name__ == "__main__":
