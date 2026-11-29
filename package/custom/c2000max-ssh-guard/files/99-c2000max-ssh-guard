@@ -1,0 +1,22 @@
+#!/bin/sh
+# SSH stays reachable from the LAN and NetBird zones only. dropbear cannot be
+# bound to wt0 (NetBird owns that device), so the wan side is closed in the
+# firewall instead.
+
+if [ -z "$(uci -q get firewall.ssh_wan_reject)" ]; then
+	uci set firewall.ssh_wan_reject='rule'
+	uci set firewall.ssh_wan_reject.name='Reject-SSH-from-WAN'
+	uci set firewall.ssh_wan_reject.src='wan'
+	uci set firewall.ssh_wan_reject.proto='tcp'
+	uci set firewall.ssh_wan_reject.dest_port='22'
+	uci set firewall.ssh_wan_reject.target='REJECT'
+	uci commit firewall
+fi
+
+# Key-only login, but never without a key: that would lock SSH out.
+if [ -s /etc/dropbear/authorized_keys ]; then
+	uci set dropbear.main.PasswordAuth='off'
+	uci set dropbear.main.RootPasswordAuth='off'
+	uci commit dropbear
+fi
+exit 0

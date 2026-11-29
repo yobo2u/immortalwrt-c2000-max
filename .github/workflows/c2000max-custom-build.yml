@@ -97,8 +97,10 @@ jobs:
           grep -E '^CONFIG_(TARGET_mediatek_filogic_DEVICE_nradio_c2000-max|PACKAGE_c2000max-board|PACKAGE_qmodem)=' .config
           grep -qx 'CONFIG_PACKAGE_netbird=y' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-netbird=y' .config
+          grep -qx 'CONFIG_PACKAGE_xray-core=y' .config
+          grep -qx 'CONFIG_PACKAGE_c2000max-ssh-guard=y' .config
           # Packages removed by the overlay must stay out of the image.
-          ! grep -E '^CONFIG_PACKAGE_(c2000max-app|luci-app-c2000max-app|mosquitto-nossl|luci-app-openclash|leigod-acc|luci-app-leigod-acc|luci-app-uugamebooster|daed|luci-app-daed)=' .config
+          ! grep -E '^CONFIG_PACKAGE_(c2000max-app|luci-app-c2000max-app|mosquitto-nossl|luci-app-openclash|leigod-acc|luci-app-leigod-acc|luci-app-uugamebooster|daed|luci-app-daed|sing-box|adblock-fast|ttyd|luci-app-filemanager|speedtest-x-go)=' .config
 
       - name: Download sources
         shell: bash
