@@ -190,7 +190,8 @@ def main():
         group_links[group] = (chosen.get("remarks", chosen[".name"]), link)
 
     # routing.dae: passwall2 evaluates shunt rules in section order.
-    routing = ["routing {"]
+    # daed wraps the text in "routing { ... }" itself, so only the body is written.
+    routing = []
     for rule in rules:
         target = shunt.get(rule[".name"], "")
         if not target:
@@ -209,7 +210,8 @@ def main():
         emit(routing, "domain", domains, out)
         emit(routing, "dip", ips, out)
         routing.append("")
-    routing += ["    fallback: %s" % (outbound(default) or "direct"), "}"]
+    routing.append("    fallback: %s" % (outbound(default) or "direct"))
+    routing = [line[4:] for line in routing]
 
     # dns.dae: domain-specific dnsmasq upstreams stay with dnsmasq.
     dhcp = fetch(ssh_args, "dhcp")
@@ -231,7 +233,8 @@ def main():
     china_dns = china_dns or "223.5.5.5"
     remote_dns = glob.get("remote_dns", "1.1.1.1").split(":")[0] or "1.1.1.1"
 
-    dns = ["dns {", "    upstream {",
+    # Body of the dns section; daed adds the "dns { ... }" wrapper.
+    dns = ["    upstream {",
            "        china: 'udp://%s:53'" % china_dns,
            "        remote: 'tcp://%s:53'" % remote_dns,
            "        dnsmasq: 'udp://127.0.0.1:53'",
@@ -246,7 +249,8 @@ def main():
             "            upstream(dnsmasq) -> accept",
             "            ip(geoip:private) && !qname(geosite:cn) -> remote",
             "            fallback: accept",
-            "        }", "    }", "}"]
+            "        }", "    }"]
+    dns = [line[4:] for line in dns]
 
     # dnsmasq-setup.sh: replay the forwarding rules on the target router.
     setup = [
@@ -315,6 +319,8 @@ def main():
         "     An empty wan_interface keeps the router's own traffic (NetBird included)",
         "     out of daed, like passwall2 with localhost proxy off.",
         "  5. Paste dns.dae into DNS and routing.dae into Routing, then apply.",
+        "     (The files hold the section bodies only; daed adds the outer braces.)",
+        "  Steps 3-5 can be done by: python3 daed-import.py <this directory>",
         "",
         "dns.dae hands these domains to the local dnsmasq. Run dnsmasq-setup.sh on the",
         "target router first (before step 2) so that it forwards them the same way:",
