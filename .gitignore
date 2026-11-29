@@ -35,3 +35,4 @@ git-src
 .cproject
 .ccache
 .vscode*
+/package/custom/c2000max-site/payload

@@ -52,6 +52,22 @@ jobs:
           echo "4de598ca98fe7c41251a07a558d3c285c089e63df11fc9ff34e85e8619542001  c2000max-reference/reference.img.gz" \
             | sha256sum -c -
 
+      - name: Decrypt site configuration
+        shell: bash
+        env:
+          SITE_CONFIG_KEY: ${{ secrets.SITE_CONFIG_KEY }}
+        run: |
+          # site/c2000max-site.enc is made by scripts/c2000max/site-export.py
+          # plus: gzip -9 | openssl enc -aes-256-cbc -pbkdf2 -salt
+          test -n "$SITE_CONFIG_KEY" || { echo "::error::Actions secret SITE_CONFIG_KEY is not set"; exit 1; }
+          SITE_CONFIG_KEY=$(printf %s "$SITE_CONFIG_KEY" | tr -d '\r\n')
+          export SITE_CONFIG_KEY
+          mkdir -p package/custom/c2000max-site/payload
+          openssl enc -d -aes-256-cbc -pbkdf2 -pass env:SITE_CONFIG_KEY \
+            -in site/c2000max-site.enc | gunzip > package/custom/c2000max-site/payload/site.sh
+          sh -n package/custom/c2000max-site/payload/site.sh
+          grep -q '^uci commit passwall2' <(sed 's/^\t//' package/custom/c2000max-site/payload/site.sh)
+
       - name: Restore downloads and compiler cache
         uses: actions/cache@v4
         with:
@@ -99,6 +115,7 @@ jobs:
           grep -qx 'CONFIG_PACKAGE_luci-app-netbird=y' .config
           grep -qx 'CONFIG_PACKAGE_xray-core=y' .config
           grep -qx 'CONFIG_PACKAGE_c2000max-ssh-guard=y' .config
+          grep -qx 'CONFIG_PACKAGE_c2000max-site=y' .config
           # Packages removed by the overlay must stay out of the image.
           ! grep -E '^CONFIG_PACKAGE_(c2000max-app|luci-app-c2000max-app|mosquitto-nossl|luci-app-openclash|leigod-acc|luci-app-leigod-acc|luci-app-uugamebooster|daed|luci-app-daed|sing-box|adblock-fast|ttyd|luci-app-filemanager|speedtest-x-go)=' .config
 

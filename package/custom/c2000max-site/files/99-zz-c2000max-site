@@ -1,0 +1,15 @@
+#!/bin/sh
+# Apply the site configuration once. A configuration kept across a sysupgrade
+# carries the marker, so later upgrades leave the owner's changes alone.
+
+SITE=/usr/share/c2000max-site/site.sh
+MARK=/etc/c2000max-site.applied
+
+[ -f "$SITE" ] || exit 0
+[ -f "$MARK" ] && exit 0
+
+. "$SITE"
+
+date > "$MARK"
+grep -qxF "$MARK" /etc/sysupgrade.conf 2>/dev/null || echo "$MARK" >> /etc/sysupgrade.conf
+exit 0
