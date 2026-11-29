@@ -19,6 +19,8 @@ import urllib.request
 from urllib.parse import unquote
 
 Q_TOKEN = "query($u: String!, $p: String!) { token(username: $u, password: $p) }"
+Q_USERS = "query { numberUsers }"
+M_USER = "mutation($u: String!, $p: String!) { createUser(username: $u, password: $p) }"
 Q_STATE = """query {
   nodes(first: 2000) { edges { id name link } }
   groups { id name nodes { id name } }
@@ -102,9 +104,19 @@ def main():
             texts[name] = fh.read()
 
     daed = Daed(args.url)
-    user = args.user or input("daed user: ")
     try:
-        daed.token = daed.call(Q_TOKEN, {"u": user, "p": getpass.getpass("daed password: ")})["token"]
+        fresh = daed.call(Q_USERS)["numberUsers"] == 0
+    except RuntimeError as exc:
+        sys.exit("daed does not answer: %s" % exc)
+    if fresh:
+        print("This daed has no account yet; one is created with what you enter now.")
+    user = args.user or input("daed user: ")
+    password = getpass.getpass("daed password: ")
+    try:
+        if fresh:
+            daed.token = daed.call(M_USER, {"u": user, "p": password})["createUser"]
+        else:
+            daed.token = daed.call(Q_TOKEN, {"u": user, "p": password})["token"]
     except RuntimeError as exc:
         sys.exit("Login failed: %s" % exc)
 
