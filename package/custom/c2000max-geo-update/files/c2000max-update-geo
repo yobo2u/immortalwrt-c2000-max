@@ -4,25 +4,48 @@
 
 DIR=/usr/share/v2ray
 TMP=/tmp/geo-update.$$
-MIRROR=https://cdn.jsdelivr.net/gh/Loyalsoldier/v2ray-rules-dat@release
-GITHUB=https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download
+# Tried in order; the router's own traffic is not proxied, so mirrors first.
+SOURCES="
+https://cdn.jsdelivr.net/gh/Loyalsoldier/v2ray-rules-dat@release
+https://fastly.jsdelivr.net/gh/Loyalsoldier/v2ray-rules-dat@release
+https://gcore.jsdelivr.net/gh/Loyalsoldier/v2ray-rules-dat@release
+https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download
+"
 
 mkdir -p "$TMP" || exit 1
 trap 'rm -rf "$TMP"' EXIT
 
-for name in geoip geosite; do
-	curl -fsSL --connect-timeout 15 -m 300 -o "$TMP/$name.dat" "$MIRROR/$name.dat" ||
-		curl -fsSL --connect-timeout 15 -m 300 -o "$TMP/$name.dat" "$GITHUB/$name.dat" ||
-		{ logger -t geo-update "download of $name.dat failed, keeping old files"; exit 1; }
-	# A truncated or error-page download must never replace a working file.
-	[ "$(wc -c < "$TMP/$name.dat")" -gt 1000000 ] ||
-		{ logger -t geo-update "$name.dat is too small, keeping old files"; exit 1; }
+get() {
+	curl -fsSL --connect-timeout 15 -m 300 --retry 2 -o "$2" "$1"
+}
+
+# Both files and their published checksums must come from the same source.
+fetch_from() {
+	local name sum
+	for name in geoip geosite; do
+		get "$1/$name.dat" "$TMP/$name.dat" || return 1
+		get "$1/$name.dat.sha256sum" "$TMP/$name.sum" || return 1
+		sum=$(sha256sum "$TMP/$name.dat" | cut -d' ' -f1)
+		[ -n "$sum" ] && grep -q "^$sum" "$TMP/$name.sum" || return 1
+	done
+}
+
+ok=
+for src in $SOURCES; do
+	if fetch_from "$src"; then
+		ok=$src
+		break
+	fi
+	logger -t geo-update "source failed: $src"
+	echo "source failed: $src" >&2
 done
+[ -n "$ok" ] || { logger -t geo-update "all sources failed, keeping old files"; echo "all sources failed, keeping old files" >&2; exit 1; }
 
 for name in geoip geosite; do
 	cp "$TMP/$name.dat" "$DIR/$name.dat.new" && mv "$DIR/$name.dat.new" "$DIR/$name.dat" || exit 1
 done
 
-logger -t geo-update "geoip.dat and geosite.dat updated"
+logger -t geo-update "geoip.dat and geosite.dat updated from $ok"
+echo "geoip.dat and geosite.dat updated from $ok"
 [ "$(uci -q get daed.config.enabled)" = 1 ] && /etc/init.d/daed restart
 exit 0
