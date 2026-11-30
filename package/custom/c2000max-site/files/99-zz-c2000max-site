@@ -8,6 +8,11 @@ MARK=/etc/c2000max-site.applied
 [ -f "$SITE" ] || exit 0
 [ -f "$MARK" ] && exit 0
 
+# passwall2 only creates its configuration from a later uci-defaults script;
+# uci cannot write to a configuration that does not exist yet.
+[ -s /etc/config/passwall2 ] || [ ! -f /usr/share/passwall2/0_default_config ] ||
+	cp /usr/share/passwall2/0_default_config /etc/config/passwall2
+
 . "$SITE"
 
 date > "$MARK"
